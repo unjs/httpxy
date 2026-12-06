@@ -165,25 +165,29 @@ describe("http-proxy", () => {
       });
       const proxyPort = await listenOn(proxyServer);
 
-      const { promise, resolve } = Promise.withResolvers<void>();
       const client = new ws.WebSocket(`ws://127.0.0.1:${proxyPort}/chat`);
 
-      client.on("open", () => {
-        client.send("ping");
-      });
+      try {
+        const msg = await new Promise<string>((resolve, reject) => {
+          client.once("error", reject);
+          client.once("open", () => {
+            client.send("ping");
+          });
+          client.once("message", (data) => {
+            client.off("error", reject);
+            resolve(data.toString("utf8"));
+          });
+        });
 
-      client.on("message", (msg) => {
-        expect(msg.toString("utf8")).toBe("ping");
+        expect(msg).toBe("ping");
         expect(upgradeUrl).toBe("/chat");
+      } finally {
         client.close();
         destiny.close();
         targetServer.close();
         proxy.close();
         proxyServer.close();
-        resolve();
-      });
-
-      await promise;
+      }
     });
   });
 
