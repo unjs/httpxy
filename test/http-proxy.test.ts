@@ -90,6 +90,101 @@ describe("http-proxy", () => {
         serverB.close();
       }
     }, 10000);
+
+    it("should allow per-request prependPath: false to override default prependPath on web()", async () => {
+      let receivedUrl: string | undefined;
+      const targetServer = http.createServer((req, res) => {
+        receivedUrl = req.url;
+        res.end("ok");
+      });
+      const targetPort = await listenOn(targetServer);
+
+      const proxy = httpProxy.createProxyServer({
+        target: `http://127.0.0.1:${targetPort}/api`,
+      });
+
+      const proxyServer = http.createServer((req, res) => {
+        void proxy.web(req, res, { prependPath: false }).catch((error) => {
+          if (!res.headersSent) {
+            res.writeHead(502);
+          }
+          res.end(String(error));
+        });
+      });
+      const proxyPort = await listenOn(proxyServer);
+
+      try {
+        const body = await new Promise<string>((resolve, reject) => {
+          const req = http.get(`http://127.0.0.1:${proxyPort}/users`, (res) => {
+            let data = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => {
+              data += chunk;
+            });
+            res.on("end", () => resolve(data));
+            res.on("error", reject);
+          });
+          req.on("error", reject);
+        });
+
+        expect(body).toBe("ok");
+        expect(receivedUrl).toBe("/users");
+      } finally {
+        proxyServer.close();
+        proxy.close();
+        targetServer.close();
+      }
+    });
+
+    it("should allow per-request prependPath: false to override default prependPath on ws()", async () => {
+      let upgradeUrl: string | undefined;
+      const destiny = new ws.WebSocketServer({ noServer: true });
+      const targetServer = http.createServer();
+      targetServer.on("upgrade", (req, socket, head) => {
+        upgradeUrl = req.url;
+        destiny.handleUpgrade(req, socket, head, (client) => {
+          destiny.emit("connection", client, req);
+        });
+      });
+      destiny.on("connection", (socket) => {
+        socket.on("message", (msg) => {
+          socket.send(msg.toString("utf8"));
+        });
+      });
+
+      const targetPort = await listenOn(targetServer);
+      const proxy = httpProxy.createProxyServer({
+        target: `ws://127.0.0.1:${targetPort}/ws-base`,
+      });
+
+      const proxyServer = http.createServer();
+      proxyServer.on("upgrade", (req, socket, head) => {
+        void proxy.ws(req, socket as net.Socket, { prependPath: false }, head).catch(() => {
+          socket.destroy();
+        });
+      });
+      const proxyPort = await listenOn(proxyServer);
+
+      const { promise, resolve } = Promise.withResolvers<void>();
+      const client = new ws.WebSocket(`ws://127.0.0.1:${proxyPort}/chat`);
+
+      client.on("open", () => {
+        client.send("ping");
+      });
+
+      client.on("message", (msg) => {
+        expect(msg.toString("utf8")).toBe("ping");
+        expect(upgradeUrl).toBe("/chat");
+        client.close();
+        destiny.close();
+        targetServer.close();
+        proxy.close();
+        proxyServer.close();
+        resolve();
+      });
+
+      await promise;
+    });
   });
 
   describe("#createProxyServer with forward options and using web-incoming passes", () => {

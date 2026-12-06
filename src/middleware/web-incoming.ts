@@ -110,7 +110,7 @@ export const stream = defineProxyMiddleware((req, res, options, server, head, ca
 
   // Request initalization
   const proxyReq = (isSSL.test(options.target.protocol || "http") ? https : http).request(
-    setupOutgoing({ ...(options.ssl || {}) }, options, req),
+    setupOutgoing({ ...options.ssl }, options, req),
   );
 
   // Enable developers to modify the proxyReq before headers are sent
