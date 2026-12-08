@@ -34,11 +34,22 @@ export const deleteLength = defineProxyMiddleware((req) => {
 
 /**
  * Sets timeout in request socket if it was specified in options.
+ *
+ * `socket.setTimeout(ms, cb)` adds `cb` as a `'timeout'` listener on the
+ * socket, and a keep-alive connection serves many requests, so the listener is
+ * removed once this request's response closes. Otherwise every request on the
+ * connection leaves one behind, keeping its closure alive until the socket
+ * closes (and tripping `MaxListenersExceededWarning` after 10 requests).
  */
 export const timeout = defineProxyMiddleware((req, res, options) => {
   if (options.timeout) {
-    req.socket.setTimeout(options.timeout, () => {
-      req.socket.destroy();
+    const socket = req.socket;
+    const onTimeout = () => {
+      socket.destroy();
+    };
+    socket.setTimeout(options.timeout, onTimeout);
+    res.once("close", () => {
+      socket.removeListener("timeout", onTimeout);
     });
   }
 });
