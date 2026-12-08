@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished } from "vitest";
 import * as httpProxy from "../src/index.ts";
 import http from "node:http";
 import net from "node:net";
@@ -411,6 +411,7 @@ describe("http-proxy", () => {
         res.end("ok");
       });
       const sourcePort = await listenOn(source);
+      onTestFinished(() => new Promise<void>((resolve) => source.close(() => resolve())));
 
       const proxy = httpProxy.createProxyServer({
         target: "http://127.0.0.1:" + sourcePort,
@@ -421,8 +422,10 @@ describe("http-proxy", () => {
         sockets.add(req.socket);
       });
       const proxyPort = await proxyListen(proxy);
+      onTestFinished(() => new Promise<void>((resolve) => proxy.close(() => resolve())));
 
       const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      onTestFinished(() => agent.destroy());
       const get = () =>
         new Promise<void>((resolve, reject) => {
           http
@@ -449,10 +452,6 @@ describe("http-proxy", () => {
 
       expect(sockets.size).toBe(1);
       expect(socket!.listenerCount("timeout")).toBe(baseline);
-
-      agent.destroy();
-      proxy.close(() => {});
-      source.close();
     });
   });
 

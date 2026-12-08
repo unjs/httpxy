@@ -4,7 +4,7 @@ import * as http2 from "node:http2";
 import * as httpProxy from "../src/index.ts";
 import * as path from "node:path";
 import * as fs from "node:fs";
-import { describe, it, expect, afterAll, beforeAll } from "vitest";
+import { describe, it, expect, afterAll, beforeAll, onTestFinished } from "vitest";
 
 import { Agent, fetch } from "undici";
 import { listenOn, proxyListen } from "./_utils.ts";
@@ -172,6 +172,7 @@ describe("http/2 listener", () => {
         res.end("ok");
       });
       const sourcePort = await listenOn(source);
+      onTestFinished(() => new Promise<void>((resolve) => source.close(() => resolve())));
 
       const proxy = httpProxy.createProxyServer({
         target: "http://127.0.0.1:" + sourcePort,
@@ -189,9 +190,15 @@ describe("http/2 listener", () => {
         sessions.add((req as unknown as http2.Http2ServerRequest).stream.session!);
       });
       const proxyPort = await proxyListen(proxy);
+      onTestFinished(() => new Promise<void>((resolve) => proxy.close(() => resolve())));
 
       const client = http2.connect(`https://127.0.0.1:${proxyPort}`, {
         rejectUnauthorized: false,
+      });
+      // Registered after the proxy's close, so it runs first: hooks run in
+      // reverse order and the proxy waits for open sessions before it closes.
+      onTestFinished(() => {
+        client.destroy();
       });
       const get = () =>
         new Promise<void>((resolve, reject) => {
@@ -216,10 +223,6 @@ describe("http/2 listener", () => {
 
       expect(sessions.size).toBe(1);
       expect(session!.listenerCount("timeout")).toBe(baseline);
-
-      client.close();
-      await new Promise<void>((resolve) => proxy.close(resolve));
-      source.close();
     });
   });
 });
