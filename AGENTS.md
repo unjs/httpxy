@@ -78,6 +78,7 @@ Returns Promise<Socket> (the upstream proxy socket)
 - `proxyReq` event is intentionally skipped when request has `expect` header (`100-continue` advisory coverage).
 - `selfHandleResponse: true` skips outgoing passes and auto-pipe; callers must finish the response in `proxyRes`.
 - `proxyTimeout` aborts upstream request and surfaces timeout errors (tested as `ECONNRESET`).
+- `timeout` sets `req.socket.setTimeout(timeout, cb)` and removes `cb` from the socket's `'timeout'` listeners when the response closes. On a keep-alive connection the timeout never fires while requests keep arriving, so without the removal each request left a listener (and its closure) on the socket until it closed, with `MaxListenersExceededWarning` after 10 requests. With `http2: true`, `req.socket` is Node's compat proxy: `setTimeout` lands on the **session** but `removeListener` would go to the session's TLS socket, so the listener is removed from `req.stream.session`. Regression coverage: `should not add a timeout listener per request on a keep-alive connection` in `test/http-proxy.test.ts` and `should not add a timeout listener per request on one session` in `test/http2-proxy.test.ts`.
 - `followRedirects: true | number` enables native redirect following (301/302/303/307/308). `true` = max 5 hops, number = custom max.
 - On 301/302/303 redirects, method changes to GET and request body is dropped.
 - On 307/308 redirects, original method and body are preserved (body is buffered on first request for replay).

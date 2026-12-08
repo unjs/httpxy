@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, onTestFinished } from "vitest";
 import * as httpProxy from "../src/index.ts";
 import http from "node:http";
 import net from "node:net";
@@ -404,6 +404,54 @@ describe("http-proxy", () => {
 
       testReq.end();
       await promise;
+    });
+
+    it("should not add a timeout listener per request on a keep-alive connection", async () => {
+      const source = http.createServer((_req, res) => {
+        res.end("ok");
+      });
+      const sourcePort = await listenOn(source);
+      onTestFinished(() => new Promise<void>((resolve) => source.close(() => resolve())));
+
+      const proxy = httpProxy.createProxyServer({
+        target: "http://127.0.0.1:" + sourcePort,
+        timeout: 10_000,
+      });
+      const sockets = new Set<net.Socket>();
+      proxy.on("start", (req) => {
+        sockets.add(req.socket);
+      });
+      const proxyPort = await proxyListen(proxy);
+      onTestFinished(() => new Promise<void>((resolve) => proxy.close(() => resolve())));
+
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      onTestFinished(() => agent.destroy());
+      const get = () =>
+        new Promise<void>((resolve, reject) => {
+          http
+            .get({ hostname: "127.0.0.1", port: proxyPort, agent }, (res) => {
+              res.resume();
+              res.on("end", resolve);
+            })
+            .on("error", reject);
+        });
+
+      // Count the listeners the server itself leaves on the socket once a
+      // response has finished, then send more requests over the same socket.
+      await get();
+      // The listener is removed on the response's `close`, which fires after
+      // the client has already seen `end`.
+      await new Promise((r) => setImmediate(r));
+      const [socket] = sockets;
+      const baseline = socket!.listenerCount("timeout");
+
+      for (let i = 0; i < 20; i++) {
+        await get();
+      }
+      await new Promise((r) => setImmediate(r));
+
+      expect(sockets.size).toBe(1);
+      expect(socket!.listenerCount("timeout")).toBe(baseline);
     });
   });
 

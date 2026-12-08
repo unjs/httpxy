@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import * as webPasses from "../../src/middleware/web-incoming.ts";
 import * as httpProxy from "../../src/index.ts";
 import concat from "concat-stream";
+import { EventEmitter } from "node:events";
 import http from "node:http";
 import net from "node:net";
 import {
@@ -76,11 +77,28 @@ describe("middleware:web-incoming", () => {
 
       webPasses.timeout(
         stubRequest,
-        stubServerResponse(),
+        stubServerResponse({ once: () => {} }),
         stubMiddlewareOptions({ timeout: 5000 }),
         stubProxyServer(),
       );
       expect(done).to.eql(5000);
+    });
+
+    it("should remove its timeout listener when the response closes", () => {
+      const socket = new EventEmitter() as EventEmitter & { setTimeout: Function };
+      socket.setTimeout = (_ms: number, cb: () => void) => socket.once("timeout", cb);
+      const res = new EventEmitter();
+
+      webPasses.timeout(
+        stubIncomingMessage({ socket }),
+        res as any,
+        stubMiddlewareOptions({ timeout: 5000 }),
+        stubProxyServer(),
+      );
+      expect(socket.listenerCount("timeout")).toBe(1);
+
+      res.emit("close");
+      expect(socket.listenerCount("timeout")).toBe(0);
     });
   });
 
