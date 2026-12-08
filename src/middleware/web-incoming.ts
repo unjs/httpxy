@@ -1,4 +1,5 @@
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import type { Http2ServerRequest } from "node:http2";
 import type { ProxyTargetDetailed } from "../types.ts";
 import nodeHTTP from "node:http";
 import nodeHTTPS from "node:https";
@@ -40,6 +41,10 @@ export const deleteLength = defineProxyMiddleware((req) => {
  * removed once this request's response closes. Otherwise every request on the
  * connection leaves one behind, keeping its closure alive until the socket
  * closes (and tripping `MaxListenersExceededWarning` after 10 requests).
+ *
+ * For HTTP/2, `req.socket` is a compatibility proxy that forwards `setTimeout`
+ * to the session but `removeListener` to the session's underlying socket, so
+ * the listener is removed from the session directly.
  */
 export const timeout = defineProxyMiddleware((req, res, options) => {
   if (options.timeout) {
@@ -48,8 +53,9 @@ export const timeout = defineProxyMiddleware((req, res, options) => {
       socket.destroy();
     };
     socket.setTimeout(options.timeout, onTimeout);
+    const owner = (req as Http2ServerRequest).stream?.session ?? socket;
     res.once("close", () => {
-      socket.removeListener("timeout", onTimeout);
+      owner.removeListener("timeout", onTimeout);
     });
   }
 });
