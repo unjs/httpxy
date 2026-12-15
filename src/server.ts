@@ -208,6 +208,14 @@ function _createProxyFn<
       return Promise.resolve();
     }
 
+    // The client can disconnect while the caller does async work before
+    // proxying. Do not open an upstream connection for a web response that is
+    // already gone, and settle the returned promise (the `close` listener
+    // below would never fire for a response that closed before this call).
+    if (type === "web" && res.destroyed) {
+      return Promise.resolve();
+    }
+
     let _resolve!: () => void;
     let _reject!: (error: any) => void;
     const callbackPromise = new Promise<void>((resolve, reject) => {
