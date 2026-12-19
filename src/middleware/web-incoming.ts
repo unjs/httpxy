@@ -76,6 +76,13 @@ export const XHeaders = defineProxyMiddleware((req, res, options) => {
  *
  */
 export const stream = defineProxyMiddleware((req, res, options, server, head, callback) => {
+  // The client went away before `web()` was called (e.g. during async work in the
+  // caller). Its `close` already fired, so nothing would abort or consume the
+  // upstream request and its keep-alive socket would never be released (#199).
+  if (res.destroyed) {
+    return true;
+  }
+
   // And we begin!
   server.emit("start", req, res, options.target || options.forward);
 
