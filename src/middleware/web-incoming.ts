@@ -76,6 +76,13 @@ export const XHeaders = defineProxyMiddleware((req, res, options) => {
  *
  */
 export const stream = defineProxyMiddleware((req, res, options, server, head, callback) => {
+  // Bail out before opening an upstream request if the client has already
+  // disconnected; otherwise res.on("close") will never fire and the upstream
+  // keep-alive socket will leak.
+  if (res.destroyed || (res as { closed?: boolean }).closed) {
+    return true;
+  }
+
   // And we begin!
   server.emit("start", req, res, options.target || options.forward);
 
@@ -289,6 +296,10 @@ export const stream = defineProxyMiddleware((req, res, options, server, head, ca
     if (res.finished) {
       if (server) {
         server.emit("end", req, res, proxyRes);
+      }
+    } else if (res.destroyed || (res as { closed?: boolean }).closed) {
+      if (!options.selfHandleResponse) {
+        proxyRes.destroy();
       }
     } else {
       res.on("close", function () {
