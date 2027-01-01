@@ -696,6 +696,67 @@ describe("#client abort propagation", () => {
 
     await promise;
   });
+
+  it("should not proxy when the client disconnects before proxy.web() is called", async () => {
+    let upstreamRequests = 0;
+    const source = http.createServer((_req, res) => {
+      upstreamRequests++;
+      res.end("ok");
+    });
+    const sourcePort = await listenOn(source);
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+    const proxy = httpProxy.createProxyServer({
+      target: `http://127.0.0.1:${sourcePort}`,
+      agent,
+    });
+
+    // Simulate async work (auth etc.) before proxying: only call
+    // proxy.web() once the client has already gone away.
+    const proxyServer = http.createServer(async (req, res) => {
+      if (req.url === "/aborted") {
+        if (!res.closed) {
+          await new Promise<void>((resolve) => res.once("close", resolve));
+        }
+      }
+      await proxy.web(req, res);
+    });
+    const proxyPort = await listenOn(proxyServer);
+
+    try {
+      // More pre-aborted requests than the agent has sockets: if any of
+      // them reached upstream and leaked its socket, the pool would fill.
+      for (let i = 0; i < 5; i++) {
+        await new Promise<void>((resolve) => {
+          const req = http.request(`http://127.0.0.1:${proxyPort}/aborted`, () => {});
+          req.on("error", () => {});
+          req.on("close", () => resolve());
+          req.end();
+          req.on("socket", (socket) => {
+            socket.once("connect", () => setTimeout(() => req.destroy(), 10));
+          });
+        });
+      }
+      // Give any (incorrectly) proxied requests a chance to land
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(upstreamRequests).toBe(0);
+
+      const body = await new Promise<string>((resolve, reject) => {
+        const req = http.get(`http://127.0.0.1:${proxyPort}/ok`, (res) => {
+          let data = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => (data += chunk));
+          res.on("end", () => resolve(data));
+        });
+        req.on("error", reject);
+      });
+      expect(body).toBe("ok");
+      expect(upstreamRequests).toBe(1);
+    } finally {
+      agent.destroy();
+      proxyServer.close();
+      source.close();
+    }
+  });
 });
 
 // Regression: upstream http-party/node-http-proxy#1634
