@@ -76,6 +76,15 @@ export const XHeaders = defineProxyMiddleware((req, res, options) => {
  *
  */
 export const stream = defineProxyMiddleware((req, res, options, server, head, callback) => {
+  // The client may already be gone if the caller did async work (auth,
+  // token refresh, ...) before proxying. The `res.on("close")` handler
+  // below would never fire for a response that already closed, so the
+  // upstream request would be sent, its response never consumed, and its
+  // keep-alive socket leaked. Bail out before opening it.
+  if (res.destroyed || res.closed) {
+    return true;
+  }
+
   // And we begin!
   server.emit("start", req, res, options.target || options.forward);
 
@@ -289,6 +298,13 @@ export const stream = defineProxyMiddleware((req, res, options, server, head, ca
     if (res.finished) {
       if (server) {
         server.emit("end", req, res, proxyRes);
+      }
+    } else if (res.destroyed || res.closed) {
+      // Client left while the upstream request was in flight (e.g. during
+      // a redirect hop, which has no `res.on("close")` handler): destroy
+      // the upstream response so its socket is released instead of leaking.
+      if (!options.selfHandleResponse) {
+        proxyRes.destroy();
       }
     } else {
       res.on("close", function () {
