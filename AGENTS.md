@@ -65,7 +65,7 @@ Returns Promise<Socket> (the upstream proxy socket)
 
 - `proxy.web()` / `proxy.ws()` return a Promise and can either reject (no `error` listener, request/response error) or resolve after `res.close`.
 - For `ws()`, client socket errors follow the same rule: with an `error` listener they are emitted and the promise resolves; without one it rejects. The wrapper's socket `error` handler only rejects when there is no listener (pre-upgrade errors are emitted by the `stream` pass; post-upgrade errors resolve via `close` without being emitted). `web()` still rejects on response errors. Regression coverage: `should settle ws() on a pending-upgrade socket error` in `test/server.test.ts`.
-- Per-call options are merged as `{ ...opts, ...server.options }`, so constructor options override per-call options on key conflicts.
+- Per-call options are merged as `{ ...server.options, ...opts }`, so per-call options override constructor options on key conflicts (except `ProxyServer` defaults `prependPath` to `true` in the constructor unless `prependPath: false` is passed).
 - String `target`/`forward` values are normalized to `URL` objects before middleware execution.
 - Missing both `target` and `forward` emits `error` with message `"Must provide a proper URL as target"`.
 - Middleware names are often empty strings (passes are wrapped arrow functions). Tests use `before("web", "", ...)` / `after("web", "", ...)`.
